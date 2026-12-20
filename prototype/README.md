@@ -1,6 +1,12 @@
-# Named screens — local experiment for #173814
+# Named screens — prototype for [#173814](https://github.com/NousResearch/hermes-agent/issues/173814)
 
-Base: NousResearch/hermes-agent PR #168134 at 1c564a2fd25c49406bca36156b46b381412d6b55. Apply 0001 to that base with git am. 0002 is an optional local integration harness only. No deployed changes.
+Built on [#168134](https://github.com/NousResearch/hermes-agent/pull/168134) at `1c564a2fd25c49406bca36156b46b381412d6b55`. Review [the implementation alone](https://github.com/ssttevee/hermes-agent/commit/3a255788838bd19028a2d21a65376cafc3f0a282) or [the separate integration harness](https://github.com/ssttevee/hermes-agent/commit/29a68ee08760168f1930d6fb090f1deb5f14e090). This branch is for discussion, not a production release.
+
+| Default: Camofox during takeover | Additional: Android provider, watch only |
+| --- | --- |
+| ![Default screen, locked until hand-back](pane.png) | ![Synthetic blue Android framebuffer](android.png) |
+
+These are Chromium harness captures, not packaged Electron. The Android image is deliberately a solid test color; no phone content is included.
 
 A plugin can offer `watch_targets(profile_key)` even when it returns false from `serves`. Return a mapping of local ID to (label, revision, async RFB opener) only for authorized profiles. Use a stable opaque ID, change revision on rebinding and pin the resource in the opener. Do not return endpoints. `display.watchList` enumerates; `display.watchObserve` mints a single-use ticket for the existing display WebSocket without issuing a control identity. The serving process checks the profile, registry generation and target revision on dial and after open. Live revalidation runs every 500 ms, not instantaneously. Any registry change currently invalidates watches in scope. No fallback to default. Extra displays do not acquire/release the default lease, stamp activity or route agent tools. They cannot be started/stopped via default APIs. An authenticated viewer can see everything the source shows. Not credential privacy.
 
