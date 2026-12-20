@@ -47,8 +47,44 @@ def _install_lease_listener() -> None:
     _lease_listener_installed.set()  # only once the subscription exists, or a failed import would silence every client
 
 
+@method("display.watchList")
+@_profile_scoped
+def _(rid, params: dict) -> dict:
+    from bots.desktop.watch_targets import inventory
+    return _ok(rid, {"targets": [{"id": k, "label": t.label} for k, t in inventory().items()]})
+
+
+@method("display.watchObserve")
+@_profile_scoped
+def _(rid, params: dict) -> dict:
+    import secrets
+    from bots.desktop.watch_targets import inventory
+    from hermes_cli.dashboard_auth.ws_tickets import mint_ticket
+    from hermes_cli.web_session_sockets import admission_of
+    from hermes_constants import get_hermes_home
+    target_id = params.get("target_id")
+    target = inventory().get(target_id) if isinstance(target_id, str) else None
+    if target is None:
+        return _err(rid, _DISPLAY_ERR, "Watch target unavailable")
+    extra = {"hermes_home": str(get_hermes_home()), "watch": (target_id, target.version)}
+    if (admitted := admission_of(getattr(current_transport(), "ws", None))) is not None:
+        extra["admitted_with"] = admitted
+    ticket = mint_ticket(user_id="watch:" + secrets.token_urlsafe(16), provider="bot-desktop", extra=extra)
+    return _ok(rid, {"ticket": ticket, "path": "/api/display/ws", "target_id": target_id})
+
+
+def _default_screen_only(handler):
+    """A named request must never implicitly start, stop or control the default."""
+    def checked(rid, params):
+        if isinstance(params, dict) and "target_id" in params:
+            return _err(rid, _DISPLAY_ERR, "Additional screens are watch-only; use display.watchObserve")
+        return handler(rid, params)
+    return checked
+
+
 @method("display.status")
 @_profile_scoped
+@_default_screen_only
 def _(rid, params: dict) -> dict:
     _install_lease_listener()
     try:
@@ -59,6 +95,7 @@ def _(rid, params: dict) -> dict:
 
 @method("display.thumbnail")
 @_profile_scoped
+@_default_screen_only
 def _(rid, params: dict) -> dict:
     """One JPEG grab of the bot's screen (``data_url``: null while stopped). Read-only: no lease change.
     Suppressed while a human holds the lease — the frame may show what they are typing — and when
@@ -80,6 +117,7 @@ def _(rid, params: dict) -> dict:
 
 @method("display.start")
 @_profile_scoped
+@_default_screen_only
 def _(rid, params: dict) -> dict:
     _install_lease_listener()
     from bots.desktop import runtime as _bd_runtime
@@ -92,6 +130,7 @@ def _(rid, params: dict) -> dict:
 
 @method("display.stop")
 @_profile_scoped
+@_default_screen_only
 def _(rid, params: dict) -> dict:
     """Stopping kills the screen under whoever is on it, so it obeys the same rule as a bare
     display.lease.release: refused while a human holds unless the caller says ``force``."""
@@ -148,6 +187,7 @@ def _foreign_viewer_id(rid, viewer_id: str):
 
 @method("display.observe")
 @_profile_scoped
+@_default_screen_only
 def _(rid, params: dict) -> dict:
     """Mint a single-use, 30 s ticket for ``/api/display/ws``. The ticket carries the profile home so
     the bridge dials THIS profile's RFB socket, and a server-minted viewer id (returned to the caller,
@@ -176,6 +216,7 @@ def _(rid, params: dict) -> dict:
 
 @method("display.switchSandboxImage")
 @_profile_scoped
+@_default_screen_only
 def _(rid, params: dict) -> dict:
     """The Screen pane's answer to the pending default-image switch: ``approve`` true pins the new
     image (the container is recreated on the next terminal call), false pins the current one. Both
@@ -190,6 +231,7 @@ def _(rid, params: dict) -> dict:
 
 @method("display.install")
 @_profile_scoped
+@_default_screen_only
 def _(rid, params: dict) -> dict:
     """Start the package install in the background; the renderer follows ``display.install.log`` /
     ``display.install.done``. Refused while one is already running for this profile."""
@@ -241,6 +283,7 @@ def _(rid, params: dict) -> dict:
 
 @method("display.lease.acquire")
 @_profile_scoped
+@_default_screen_only
 def _(rid, params: dict) -> dict:
     from bots.desktop import lease as _bd_lease, runtime as _bd_runtime
     viewer_id = str(params.get("viewer_id") or "").strip()
@@ -258,6 +301,7 @@ def _(rid, params: dict) -> dict:
 
 @method("display.lease.release")
 @_profile_scoped
+@_default_screen_only
 def _(rid, params: dict) -> dict:
     from bots.desktop import lease as _bd_lease
     viewer_id = str(params.get("viewer_id") or "").strip() or None

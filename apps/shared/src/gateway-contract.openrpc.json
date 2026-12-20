@@ -979,6 +979,42 @@
       }
     },
     {
+      "name": "display.watchList",
+      "summary": "List additional watch-only displays offered to this profile.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/ProfileParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/DisplayWatchList"
+        }
+      }
+    },
+    {
+      "name": "display.watchObserve",
+      "summary": "Mint a single-use viewer ticket without a control capability.",
+      "params": [
+        {
+          "name": "params",
+          "schema": {
+            "$ref": "#/components/schemas/DisplayWatchParams"
+          }
+        }
+      ],
+      "result": {
+        "name": "result",
+        "schema": {
+          "$ref": "#/components/schemas/DisplayWatchResult"
+        }
+      }
+    },
+    {
       "name": "file.attach",
       "summary": "Stage a non-image file into the session workspace and hand back its @file: ref.",
       "params": [
@@ -20065,6 +20101,92 @@
           }
         },
         "title": "DisplayThumbnailResult",
+        "type": "object"
+      },
+      "DisplayWatchList": {
+        "additionalProperties": false,
+        "properties": {
+          "targets": {
+            "items": {
+              "$ref": "#/components/schemas/DisplayWatchTarget"
+            },
+            "title": "Targets",
+            "type": "array"
+          }
+        },
+        "required": [
+          "targets"
+        ],
+        "title": "DisplayWatchList",
+        "type": "object"
+      },
+      "DisplayWatchParams": {
+        "additionalProperties": false,
+        "properties": {
+          "profile": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null,
+            "title": "Profile"
+          },
+          "target_id": {
+            "title": "Target Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_id"
+        ],
+        "title": "DisplayWatchParams",
+        "type": "object"
+      },
+      "DisplayWatchResult": {
+        "additionalProperties": false,
+        "properties": {
+          "target_id": {
+            "title": "Target Id",
+            "type": "string"
+          },
+          "ticket": {
+            "title": "Ticket",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target_id",
+          "ticket",
+          "path"
+        ],
+        "title": "DisplayWatchResult",
+        "type": "object"
+      },
+      "DisplayWatchTarget": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "DisplayWatchTarget",
         "type": "object"
       },
       "EmptyRequestParams": {

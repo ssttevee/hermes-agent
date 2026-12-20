@@ -25,6 +25,7 @@ import {
 import type { RpcEvent } from '@hermes/plugin-sdk'
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import { botSelectionKey } from './data'
 import { useBots } from './i18n'
 import {
   type DisplayLease,
@@ -182,6 +183,147 @@ function ScreenHolderBadge({
 }
 
 export function BotScreenPane({ bot }: { bot: RosterRow }) {
+  return <ScreenPicker bot={bot} key={botSelectionKey(bot)} />
+}
+
+type WatchTarget = { id: string; label: string }
+
+function ScreenPicker({ bot }: { bot: RosterRow }) {
+  const [targets, setTargets] = useState<WatchTarget[]>([])
+  const [selected, select] = useState('')
+  const [busy, setBusy] = useState(false)
+  const state = screenStateFor(useValue($screenState), bot)
+  const holding = leaseHeldBy(state?.lease ?? state?.status?.lease, state?.viewer)
+
+  useEffect(() => {
+    let disposed = false
+    async function discover() {
+      try {
+        const result = await displayRequest<{ targets: WatchTarget[] }>(bot, 'display.watchList')
+        if (!disposed && Array.isArray(result?.targets)) {
+          setTargets(result.targets)
+        }
+      } catch {
+        // Older gateways only expose the default screen.
+      }
+    }
+    void discover()
+    return () => {
+      disposed = true
+    }
+  }, [bot])
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      {targets.length > 0 || selected ? (
+        <label className="flex items-center gap-2 border-b px-3 py-2 text-xs" data-slot="screen-picker">
+          Screen
+          <select
+            className="min-w-0 truncate rounded border bg-background px-2 py-1"
+            disabled={busy || (!selected && holding)}
+            onChange={event => select(event.target.value)}
+            value={selected}
+          >
+            <option value="">Default screen</option>
+            {targets.map(target => (
+              <option key={target.id} value={target.id}>
+                {target.label}
+              </option>
+            ))}
+            {selected && !targets.some(target => target.id === selected) && (
+              <option value={selected}>Unavailable</option>
+            )}
+          </select>
+          {selected ? <span>Watch only</span> : holding ? <span>Hand back to switch</span> : null}
+        </label>
+      ) : null}
+      <div className="min-h-0 grow">
+        {selected ? (
+          <WatchScreen bot={bot} key={selected} target={selected} />
+        ) : (
+          <DefaultScreen bot={bot} busy={busy} setBusy={setBusy} />
+        )}
+      </div>
+    </div>
+  )
+}
+
+function WatchScreen({ bot, target }: { bot: RosterRow; target: string }) {
+  const container = useRef<HTMLDivElement>(null)
+  const [attempt, retry] = useState(0)
+  const [state, setState] = useState<ConnState>('attaching')
+  useEffect(() => {
+    let disposed = false
+    let client: RfbLike | undefined
+    let socket: WebSocket | undefined
+    let release: (() => void) | undefined
+    async function connect() {
+      setState('attaching')
+      if (!globalThis.crypto?.subtle) {
+        throw new Error('Secure context required')
+      }
+      const Rfb = await loadRfb()
+      const retained = await retainBotScreen(bot)
+      if (disposed) {
+        return retained()
+      }
+      release = retained
+      const result = await displayRequest<{ ticket: string; target_id: string }>(bot, 'display.watchObserve', {
+        target_id: target
+      })
+      if (result.target_id !== target || !result.ticket) {
+        throw new Error('Mismatched watch target')
+      }
+      const url = await resolveScreenWsUrl(bot, result.ticket)
+      if (disposed || !container.current) {
+        return
+      }
+      socket = new WebSocket(url)
+      socket.binaryType = 'arraybuffer'
+      client = new Rfb(container.current, socket, { shared: true })
+      client.viewOnly = true
+      client.scaleViewport = true
+      client.resizeSession = false
+      client.addEventListener('connect', () => {
+        if (!disposed) {
+          setState('live')
+        }
+      })
+      client.addEventListener('disconnect', () => {
+        if (!disposed) {
+          setState('error')
+        }
+      })
+    }
+    void connect().catch(() => {
+      if (!disposed) {
+        setState('error')
+      }
+    })
+    return () => {
+      disposed = true
+      client?.disconnect()
+      socket?.close()
+      release?.()
+    }
+  }, [bot, target, attempt])
+  return (
+    <div className="relative h-full min-h-0 bg-black">
+      <div className="absolute inset-0" data-remote-screen="" hidden={state === 'error'} ref={container} />
+      {state !== 'live' && (
+        <div className="absolute inset-0 grid place-items-center text-sm text-white" role="status">
+          {state === 'error' ? (
+            <Button onClick={() => retry(value => value + 1)}>Screen unavailable · Retry</Button>
+          ) : (
+            'Connecting…'
+          )}
+        </div>
+      )}
+    </div>
+  )
+}
+
+function DefaultScreen({ bot, busy, setBusy }: { bot: RosterRow; busy: boolean; setBusy: (value: boolean) => void }) {
   const t = useBots()
   const screen = useValue($screenState)
   const state = screenStateFor(screen, bot)
@@ -202,7 +344,6 @@ export function BotScreenPane({ bot }: { bot: RosterRow }) {
   const domCleanup = useRef<(() => void) | null>(null)
   const [conn, setConn] = useState<ConnState>('idle')
   const [error, setError] = useState<null | string>(null)
-  const [busy, setBusy] = useState(false)
   // Caption after a 4000 eviction; cleared once the watch-mode re-attach paints live frames.
   const [evicted, setEvicted] = useState(false)
   const attachGeneration = useRef(0)
@@ -448,7 +589,7 @@ export function BotScreenPane({ bot }: { bot: RosterRow }) {
     } finally {
       setBusy(false)
     }
-  }, [bot])
+  }, [bot, setBusy])
 
   // The pending default-image switch: both answers pin an image server-side, so the card
   // disappears after either; approve leaves the container to be recreated on next terminal use.
@@ -465,7 +606,7 @@ export function BotScreenPane({ bot }: { bot: RosterRow }) {
         setBusy(false)
       }
     },
-    [bot]
+    [bot, setBusy]
   )
 
   const takeOver = useCallback(async () => {
@@ -492,7 +633,7 @@ export function BotScreenPane({ bot }: { bot: RosterRow }) {
     } finally {
       setBusy(false)
     }
-  }, [attach, bot, conn, viewer])
+  }, [attach, bot, conn, viewer, setBusy])
 
   // `force` is the escape hatch for a lease this window no longer owns (a reload
   // minted a fresh viewer id; the old one still holds): the server refuses a
@@ -511,7 +652,7 @@ export function BotScreenPane({ bot }: { bot: RosterRow }) {
         setBusy(false)
       }
     },
-    [bot, viewer?.id]
+    [bot, viewer?.id, setBusy]
   )
 
   if (state?.unavailable) {

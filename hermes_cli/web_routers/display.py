@@ -169,8 +169,15 @@ async def _bridge(ws: WebSocket, info: dict) -> None:
     profile_home = str(info["hermes_home"])
     profile_key = hermes_home_key(profile_home)
     viewer_id = str(info.get("viewer_id") or info.get("user_id") or "viewer")
+    watch = info.get('watch')
     try:
-        reader, writer, relay = await _open_rfb(Path(profile_home))
+        if watch is not None:
+            from bots.desktop.watch_targets import open_watch
+            if watch[1][0] != profile_key:
+                raise OSError('Mismatched profile')
+            reader, writer, relay = await open_watch(watch)
+        else:
+            reader, writer, relay = await _open_rfb(Path(profile_home))
     except (OSError, RuntimeError, TerminalPolicyUnavailable) as exc:
         # An unreachable sandbox is "screen is gone" (4001), never an unhandled error: that dropped the
         # socket (1006), left the pane black with nothing logged, and the mobile viewer reconnecting forever.
@@ -180,7 +187,7 @@ async def _bridge(ws: WebSocket, info: dict) -> None:
 
     loop = asyncio.get_running_loop()
     evicted = asyncio.Event()
-    held = {"ever": _lease.viewer_may_send_input(viewer_id, profile_key=profile_home)}
+    held = {"ever": watch is None and _lease.viewer_may_send_input(viewer_id, profile_key=profile_home)}
     # Input gate cache: reading lease.json per client message (a stat + read on the event loop for
     # every pointer move) is replaced by a decision refreshed on this process's on_change callback
     # and by a file re-read at most every _LEASE_REFRESH_S, so another process's takeover still lands.
@@ -203,9 +210,9 @@ async def _bridge(ws: WebSocket, info: dict) -> None:
         loop.call_soon_threadsafe(_refresh_allowed, lease)
         if _should_evict(held, lease, viewer_id):
             loop.call_soon_threadsafe(evicted.set)
-    unsubscribe = _lease.on_change(_on_lease)
+    unsubscribe = _lease.on_change(_on_lease) if watch is None else None
 
-    rfb_filter = RfbClientFilter(_may_send_input)
+    rfb_filter = RfbClientFilter(_may_send_input if watch is None else lambda: False)
 
     viewer_closed = asyncio.Event()
     activity_file = Path(profile_home) / "bot-desktop" / "activity"
@@ -226,7 +233,8 @@ async def _bridge(ws: WebSocket, info: dict) -> None:
             chunk = await reader.read(_READ_CHUNK)
             if not chunk:
                 return
-            _stamp_activity()
+            if watch is None:
+                _stamp_activity()
             await ws.send_bytes(chunk)  # awaiting the send is the backpressure toward Xvnc
 
     async def ws_to_rfb() -> None:
@@ -251,6 +259,15 @@ async def _bridge(ws: WebSocket, info: dict) -> None:
                 await writer.drain()  # backpressure toward the browser
 
     async def watch_eviction() -> None:
+        if watch is not None:
+            from bots.desktop.watch_targets import check
+            while True:
+                await asyncio.sleep(0.5)
+                try:
+                    await check(watch)
+                except Exception:
+                    await ws.close(code=_CLOSE_DESKTOP_GONE, reason='Watch target removed')
+                    return
         await evicted.wait()
         await ws.close(code=_CLOSE_CONTROL_TAKEN, reason="control-taken")
 
@@ -268,7 +285,8 @@ async def _bridge(ws: WebSocket, info: dict) -> None:
             if exc and not isinstance(exc, (WebSocketDisconnect, ConnectionError)):
                 _log.debug("display ws ended: %r", exc)
     finally:
-        unsubscribe()
+        if unsubscribe is not None:
+            unsubscribe()
         writer.close()
         try:
             await writer.wait_closed()
@@ -279,7 +297,7 @@ async def _bridge(ws: WebSocket, info: dict) -> None:
         # Closing the viewer window hands control back. A DROPPED link (laptop lid, Wi-Fi, 1006)
         # keeps the human's exclusion: they may be mid-login on that screen and the agent must not
         # resume into it. The Desktop reconnects into the same lease, or the human hands back.
-        if viewer_closed.is_set() and _lease.viewer_may_send_input(viewer_id, profile_key=profile_home):
+        if watch is None and viewer_closed.is_set() and _lease.viewer_may_send_input(viewer_id, profile_key=profile_home):
             _lease.release(viewer_id, profile_key=profile_home)
         try:
             await ws.close()

@@ -1509,6 +1509,22 @@ export interface DisplayLease {
   reason?: string
 }
 export type LeaseHolder = 'agent' | 'human'
+export interface DisplayWatchList {
+  targets: DisplayWatchTarget[]
+}
+export interface DisplayWatchTarget {
+  id: string
+  label: string
+}
+export interface DisplayWatchParams {
+  profile?: string | null
+  target_id: string
+}
+export interface DisplayWatchResult {
+  target_id: string
+  ticket: string
+  path: string
+}
 /** ``data_url`` is null while the screen is stopped or while a human holds the lease (``suppressed``): the frame may show what they are typing. */
 export interface DisplayThumbnailResult {
   data_url?: string | null
@@ -7054,6 +7070,10 @@ export interface RpcMethods {
   'display.switchSandboxImage': { params: DisplaySwitchSandboxImageParams; result: DisplaySwitchSandboxImageResult }
   /** One JPEG grab of the bot's screen; read-only, never changes the lease. */
   'display.thumbnail': { params: ProfileParams; result: DisplayThumbnailResult }
+  /** List additional watch-only displays offered to this profile. */
+  'display.watchList': { params: ProfileParams; result: DisplayWatchList }
+  /** Mint a single-use viewer ticket without a control capability. */
+  'display.watchObserve': { params: DisplayWatchParams; result: DisplayWatchResult }
   /** Stage a non-image file into the session workspace and hand back its @file: ref. */
   'file.attach': { params: FileAttachParams; result: FileAttachResult }
   /** Mark the one-time availability notice as shown on the free-tier identity. */
@@ -7545,6 +7565,8 @@ export const RPC_METHODS = [
   'display.stop',
   'display.switchSandboxImage',
   'display.thumbnail',
+  'display.watchList',
+  'display.watchObserve',
   'file.attach',
   'free_tier.ack_notice',
   'free_tier.challenge_result',

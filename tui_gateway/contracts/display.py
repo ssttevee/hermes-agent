@@ -72,6 +72,31 @@ method("display.status", params=ProfileParams, result=DisplayStatus,
        doc="Runtime + lease snapshot for this profile's screen.")
 
 
+class DisplayWatchTarget(Result):
+    id: str
+    label: str
+
+
+class DisplayWatchList(Result):
+    targets: list[DisplayWatchTarget]
+
+
+class DisplayWatchParams(ProfileParams):
+    target_id: str
+
+
+class DisplayWatchResult(Result):
+    target_id: str
+    ticket: str
+    path: str
+
+
+method("display.watchList", params=ProfileParams, result=DisplayWatchList,
+       doc="List additional watch-only displays offered to this profile.")
+method("display.watchObserve", params=DisplayWatchParams, result=DisplayWatchResult,
+       doc="Mint a single-use viewer ticket without a control capability.")
+
+
 class DisplayThumbnailResult(Result):
     """``data_url`` is null while the screen is stopped or while a human holds the lease
     (``suppressed``): the frame may show what they are typing."""

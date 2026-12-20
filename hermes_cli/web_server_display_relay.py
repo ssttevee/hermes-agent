@@ -27,7 +27,7 @@ from typing import Any
 _log = logging.getLogger("hermes_cli.web_server")
 
 _DISPLAY_PATH = "/api/display/ws"
-_OBSERVE = "display.observe"
+_OBSERVE = ("display.observe", "display.watchObserve")
 _CLOSE_BAD_TICKET = 4401
 #: A display ticket lives 30 s in whole seconds (``ws_tickets.TTL_SECONDS``) and is still accepted
 #: through its expiry second; the admission outlives it, so it never lapses while the ticket opens.
@@ -99,13 +99,13 @@ class ObserveWatch:
 
     def request(self, frame: str) -> None:
         """A client -> gateway text frame."""
-        if self._api_origin is None or _OBSERVE not in frame:
+        if self._api_origin is None or not any(method in frame for method in _OBSERVE):
             return  # the cheap test first: most frames are not display requests
         try:
             message = json.loads(frame)
         except ValueError:
             return
-        if not isinstance(message, dict) or message.get("method") != _OBSERVE:
+        if not isinstance(message, dict) or message.get("method") not in _OBSERVE:
             return
         if (rpc_id := _rpc_id(message.get("id"))) is None:
             return  # a notification gets no answer

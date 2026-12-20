@@ -188,6 +188,41 @@ it('pins the bot socket for the attach lifetime and lets go on unmount', async (
   expect(retention.held).toBe(0)
 })
 
+it('keeps the picker hidden on a legacy gateway', async () => {
+  const view = render(<BotScreenPane bot={bot} />)
+  await waitFor(() => expect(sockets).toHaveLength(1))
+  expect(view.queryByRole('combobox')).toBeNull()
+  view.unmount()
+})
+
+it('requires hand-back before switching and never enables control on a named stream', async () => {
+  const handedBack = { holder: 'agent', epoch: 2, since: 2, viewer_id: null, viewer_hash: null }
+  vi.mocked(displayRequest).mockImplementation(async (_bot, method) => {
+    if (method === 'display.watchList') {
+      return { targets: [{ id: 'a/phone', label: 'Phone' }] }
+    }
+    if (method === 'display.watchObserve') {
+      return { target_id: 'a/phone', ticket: 'watch' }
+    }
+    if (method === 'display.lease.release') {
+      return { lease: handedBack }
+    }
+    return { ...status, ticket: 'regular', viewer_id: 'this-viewer' }
+  })
+  const view = render(<BotScreenPane bot={bot} />)
+  const picker = (await view.findByRole('combobox')) as HTMLSelectElement
+  await waitFor(() => expect(picker.disabled).toBe(true))
+  fireEvent.click(view.getByText('Hand back'))
+  await waitFor(() => expect(picker.disabled).toBe(false))
+  fireEvent.change(picker, { target: { value: 'a/phone' } })
+  await waitFor(() => expect(sockets).toHaveLength(2))
+  expect(rfbs[1].viewOnly).toBe(true)
+  expect(view.queryByText('Take over')).toBeNull()
+  expect(view.getByText('Watch only')).toBeTruthy()
+  view.unmount()
+  expect(retention.held).toBe(0)
+})
+
 it('does not hand back while replacing a stream to reconnect the same viewer', async () => {
   // The server mints a fresh id for a bare observe; only an observe that re-presents the minted id
   // keeps it. Model that, so a pane that forgets its id visibly loses the lease it holds.

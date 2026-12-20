@@ -57,6 +57,16 @@ class BotScreenProvider(ProviderBase):
     ``serves`` is treated as ``False`` and logged).
     """
 
+    def watch_targets(self, profile_key: str) -> Mapping[str, tuple[str, str, Any]]:
+        """Optional additional displays: local id -> (label, revision, async RFB opener).
+
+        Return {} for every unauthorized profile, independently of serves() which
+        selects only the default. No I/O here. Change revision when rebinding a
+        target. The opener must pin that resource, use the same RFB contract as
+        open_rfb(), and detach on close without stopping the target. No lease.
+        """
+        return {}
+
     @abc.abstractmethod
     def serves(self, profile_key: str) -> bool:
         """Whether this provider serves Bot Screen for the profile at ``profile_key`` right now.

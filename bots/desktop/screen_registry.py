@@ -26,6 +26,10 @@ _registry: ProviderRegistry[BotScreenProvider] = ProviderRegistry(
 )
 _registry.export(globals())
 
+# Typed aliases for the profile-scoped inventory, also exported dynamically.
+list_providers = _registry.list_providers
+registry_generation = _registry.registry_generation
+
 
 def active(profile_key: Optional[str] = None) -> Optional[BotScreenProvider]:
     """The provider serving ``profile_key`` (default: the active profile home), or ``None``.
