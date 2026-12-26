@@ -498,7 +498,11 @@ def _idle_due(launcher: Optional[tuple[int, float]]) -> Optional[float]:
     from bots.desktop import lease as _bd_lease
     abandoned_after = max(limit * HUMAN_LEASE_ABANDONED_WINDOWS, HUMAN_LEASE_ABANDONED_MIN_S)
     # A bound profile's lease belongs to the provider's screen: it does not keep core's leftover one running.
-    if not _provider_bound() and _bd_lease.get().holder == _bd_lease.HUMAN and idle < abandoned_after:
+    from browser import screen as _bs_screen, screen_lease as _bs_lease
+    if idle < abandoned_after and (
+        (not _provider_bound() and _bd_lease.human_holds())
+        or _bs_lease.human_holds() or _bs_screen.has_active_viewer()
+    ):
         return None
     return idle
 

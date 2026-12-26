@@ -224,6 +224,32 @@ def _take_over_through_b(screens, screen):
 
 
 LOCAL = {"local": True}
+
+
+def test_browser_and_shared_desktop_epochs_both_fence(screens):
+    from browser import screen_lease, session
+
+    screens.headed['on'] = True
+    info = {'features': LOCAL}
+    def desktop_cycle():
+        lease.acquire('other', profile_key=screens.b)
+        lease.release('other', profile_key=screens.b)
+        return {'private': True}
+    def browser_cycle():
+        screen_lease.acquire('tab')
+        screen_lease.release('tab')
+        return {'private': True}
+    for cycle in (desktop_cycle, browser_cycle):
+        result = session.run_fenced(info, cycle)
+        assert 'private' not in result and result.get('code') == 'human_has_control'
+    screen_lease.acquire('tab')
+    try:
+        assert session.run_fenced({'features': {'cdp_override': True}}, lambda: {'private': True}).get('code') == 'human_has_control'
+    finally:
+        screen_lease.release('tab')
+    assert session.run_fenced(info, lambda: {'ok': True}) == {'ok': True}
+
+
 _CASES = [  # (features, browser.headed, fenced by a shared or host takeover)
     (LOCAL, True, True),
     (LOCAL, False, False),

@@ -138,6 +138,27 @@ def _rmtree_with_retry(profile_dir: Path, onexc_handler) -> None:
         raise last_exc
 
 
+def strip_cloned_entry(profile_dir: Path, rel_path: str) -> None:
+    """Remove a transient runtime path from a cloned profile without traversing symlinks or junctions."""
+    from pm.filesystem import is_junction
+
+    target = profile_dir / rel_path
+    ancestors = [a for a in reversed(target.parents) if a != profile_dir and profile_dir in a.parents]
+    for ancestor in ancestors:
+        if is_junction(ancestor):
+            ancestor.rmdir()
+            return
+        if ancestor.is_symlink():
+            ancestor.unlink()
+            return
+    if is_junction(target):
+        target.rmdir()
+    elif target.is_symlink() or not target.is_dir():
+        target.unlink(missing_ok=True)
+    else:
+        shutil.rmtree(target)
+
+
 def release_provider_screen(profile_dir: Path) -> bool:
     """True when the profile (its home already in scope) is bound to a plugin provider's screen, which core
     never stops: the binding is dropped here instead, and a screen it cannot inspect is left alone too.

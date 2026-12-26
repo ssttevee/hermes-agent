@@ -536,7 +536,9 @@ def handle_computer_use(args: dict[str, Any], **kwargs) -> Any:
     if not action:
         return json.dumps({"error": "missing `action`"})
     session_id = str(kwargs.get("session_id") or "")  # approval-state / daemon-mode isolation key
-    # Bot Desktop lease: while a human drives the screen every action, capture included, is refused.
+    # Check both the complete desktop admission and the profile browser lease.
+    from agent.control_lease import control_moved
+    from browser import screen_lease as _bs_lease
     from bots.desktop import lease as _bd_lease, runtime as _bd_runtime  # health: allow PLC0415 -- the screen runtime loads on first use, not with computer_use (as idle_stop_seconds above)
     from bots.desktop.runtime import ensure_started_for_tool as _bd_ensure_started
     def _refused(e: Exception) -> str:
@@ -549,6 +551,7 @@ def handle_computer_use(args: dict[str, Any], **kwargs) -> Any:
     device_task = device_task_for(kwargs.get("task_id"))
     try:
         admitted = None if device_task else _bd_runtime.agent_admission()
+        browser_admitted = None if device_task else _bs_lease.assert_agent_may_act()
     except _bd_lease.HumanHasControl as e:
         return _refused(e)
     if admitted is not None:
@@ -583,6 +586,8 @@ def handle_computer_use(args: dict[str, Any], **kwargs) -> Any:
             try:
                 if admitted is not None:
                     _bd_runtime.agent_admission()
+                if browser_admitted is not None:
+                    _bs_lease.assert_agent_may_act()
             except _bd_lease.HumanHasControl as e:
                 return _refused(e)
 
@@ -594,6 +599,10 @@ def handle_computer_use(args: dict[str, Any], **kwargs) -> Any:
                     raise _bd_lease.HumanHasControl(
                         "A human took over this desktop while the action ran; its result was discarded. "
                         "Tell the user what you need and re-capture once they hand back.")
+                if browser_admitted is not None and control_moved(browser_admitted, _bs_lease.get()):
+                    raise _bd_lease.HumanHasControl(
+                        "A human took control of the browser while the action ran; its result was discarded. "
+                        "Wait for them to hand back and re-capture.")
             _fence()  # input actions never receive fence=; refuse before the device op starts
             if isinstance(book := getattr(backend, "notebook", None), Notebook):
                 clear = getattr(backend, "_clear_active_target", None)

@@ -87,14 +87,17 @@ def _(rid, params: dict) -> dict:
         from bots.desktop import lease as _bd_lease, runtime as _bd_runtime
         _bd_runtime.screen_provider()
         before_path = str(_bd_lease.lease_path())
+        from browser import screen_lease as _bs_lease
+        from agent.control_lease import control_moved
+        before_bs = _bs_lease.get()
         before = _bd_lease.get()
-        if before.holder == _bd_lease.HUMAN:
+        if before.holder == _bd_lease.HUMAN or before_bs.holder == _bs_lease.HUMAN:
             return _ok(rid, {"data_url": None, "suppressed": "human_has_control"})
         from bots.desktop.thumbnail import thumbnail_data_url
         data_url = thumbnail_data_url()
         after_path = str(_bd_lease.lease_path())
         after = _bd_lease.get()
-        if after_path != before_path or after.epoch != before.epoch:
+        if after_path != before_path or control_moved(before, after) or control_moved(before_bs, _bs_lease.get()):
             return _ok(rid, {"data_url": None, "suppressed": "human_has_control"})
         return _ok(rid, {"data_url": data_url})
     except Exception as e:
@@ -123,7 +126,9 @@ def _(rid, params: dict) -> dict:
     try:
         # Provider binding must be resolved before reading or changing the lease.
         _bd_runtime.screen_provider()
-        if _bd_lease.release(unless_human=not force).holder == _bd_lease.HUMAN:
+        from browser import screen_lease as _bs_lease
+        if (_bd_lease.release(unless_human=not force).holder == _bd_lease.HUMAN or
+                _bs_lease.release(unless_human=not force).holder == _bs_lease.HUMAN):
             return _err(rid, _DISPLAY_ERR, "a human holds this screen; pass force: true to stop it anyway",
                         data={"code": "viewer_mismatch"})
         stopped = _bd_runtime.stop()
@@ -278,7 +283,13 @@ def _(rid, params: dict) -> dict:
         # that reads the new lease against the old stamp takes it for an abandoned one and stops the screen under
         # the human who just took it.
         _bd_runtime.touch_activity()
+        from browser import screen_lease as _bs_lease
+        if _bs_lease.human_holds():
+            return _err(rid, _DISPLAY_ERR, "a human holds control of the browser screen", data={"code": "human_has_control"})
         lease = _bd_lease.acquire(viewer_id, reason=str(params.get("reason") or ""))
+        if _bs_lease.human_holds():
+            _bd_lease.release(viewer_id)
+            return _err(rid, _DISPLAY_ERR, "a human holds control of the browser screen", data={"code": "human_has_control"})
         return _ok(rid, {"lease": _bd_lease.public_view(lease)})
     except Exception as e:  # health: allow BLE001 -- RPC boundary: any failure is the error response, as in the sibling display handlers
         return _err(rid, _DISPLAY_ERR, str(e))  # ty: ignore[unresolved-reference]  # rebound onto server.py globals

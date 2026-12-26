@@ -372,8 +372,8 @@ def test_bind_with_an_unchanged_binding_carries_a_private_takeover(tmp_path):
 
 
 def test_admission_reads_the_private_record_before_the_shared_one(tmp_path, monkeypatch):
-    # A healing carry landing between the two reads must not turn into an admission. Locks are off so the
-    # nested bind can run inside the hook; admission itself takes none (see the read-only test).
+    # A healing carry landing between the two reads must not turn into an admission.
+    # Admission takes no locks itself, so the nested bind can use the real file lock.
     home = str(tmp_path / "home")
     lease.bind_screen("vm", "screen", profile_key=home)
     _legacy_takeover(home)
@@ -386,7 +386,6 @@ def test_admission_reads_the_private_record_before_the_shared_one(tmp_path, monk
             lease.bind_screen("vm", "screen", profile_key=home)
         return value
 
-    monkeypatch.setattr(lease, "fcntl", None)
     monkeypatch.setattr(lease, "_read", carry_after_first_read)
     with pytest.raises(lease.HumanHasControl):
         lease.agent_admission(home, drives_host=False)
@@ -396,7 +395,9 @@ def test_admission_reads_the_private_record_before_the_shared_one(tmp_path, monk
 
 def test_lease_works_without_fcntl(tmp_path, monkeypatch):
     home = str(tmp_path / "home")
-    monkeypatch.setattr(lease, "fcntl", None)
+    def unavailable(*args, **kwargs):
+        raise ImportError("no file-lock implementation")
+    monkeypatch.setattr("agent.control_lease.lock_fd", unavailable)
     lease.bind_screen("vm", "screen", profile_key=home)
     lease.acquire("h", profile_key=home)
     with pytest.raises(lease.HumanHasControl):

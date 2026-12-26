@@ -55,7 +55,9 @@ def _screen_stop(args) -> int:
         # Same door as display.stop, on every host and for every kind of screen: bind the profile first, so
         # the lease judged is its screen's, then refuse while a human holds it.
         runtime.screen_provider()
-        if lease.release(unless_human=not force).holder == lease.HUMAN:
+        from browser import screen_lease
+        if (lease.release(unless_human=not force).holder == lease.HUMAN or
+                screen_lease.release(unless_human=not force).holder == screen_lease.HUMAN):
             print("Bot Desktop: a human holds this screen; re-run with --force to take it down anyway.")
             return 1
         stopped = runtime.stop()

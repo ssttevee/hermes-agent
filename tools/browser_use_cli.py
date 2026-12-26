@@ -1194,11 +1194,8 @@ def browser_exec(code: str, session: str = "", timeout_s: int = _DEFAULT_TIMEOUT
             release_driven_daemon(daemon)
             harness_lease.release(lease)
 
-    if bot_desktop_browser:
-        from browser.session import run_fenced
-        dispatched = run_fenced(_fence_session(local_engine, real_profile), dispatch)
-    else:
-        dispatched = dispatch()
+    from browser.session import run_fenced
+    dispatched = run_fenced(_fence_session(local_engine, real_profile) if bot_desktop_browser else {}, dispatch)
     _reload_if_republished(env, generation)
     _own_harness_daemon(env)
     if "proc" not in dispatched:

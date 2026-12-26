@@ -209,12 +209,15 @@ async def _bridge(ws: WebSocket, info: dict) -> None:
     allowed: dict[str, Any] = {"input": held["ever"], "at": loop.time()}
 
     refresh_lock = threading.Lock()
+    from browser import screen_lease as _bs_lease
 
     def _refresh_allowed() -> None:
         # Runs on the loop, the eviction poll's thread and the notifier's. Read and apply are one step, so
         # a slower thread cannot put an older lease back over a newer one.
         with refresh_lock:
             evict = _apply_lease_to_viewer(held, allowed, _lease.get(profile_key=profile_home), viewer_id)
+            if _bs_lease.human_holds(profile_key=profile_home):
+                allowed['input'] = False
             allowed["at"] = loop.time()
         if evict:
             loop.call_soon_threadsafe(evicted.set)
@@ -231,6 +234,8 @@ async def _bridge(ws: WebSocket, info: dict) -> None:
         # the event loop leaves a window in which the next client frame could pass.
         _refresh_allowed()
     unsubscribe = _lease.on_change(_on_lease)
+    unsubscribe_browser = _bs_lease.on_change(_on_lease)
+    _refresh_allowed()
 
     rfb_filter = RfbClientFilter(_may_send_input)
 
@@ -295,6 +300,7 @@ async def _bridge(ws: WebSocket, info: dict) -> None:
                 _log.debug("display ws ended: %r", exc)
     finally:
         unsubscribe()
+        unsubscribe_browser()
         writer.close()
         try:
             await writer.wait_closed()

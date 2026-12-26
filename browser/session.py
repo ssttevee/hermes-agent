@@ -25,7 +25,10 @@ import threading
 import uuid
 from typing import Any, Callable, Optional
 
+from agent.control_lease import control_moved
 from bots.desktop import lease as _bd_lease, placement, runtime as desktop_runtime
+from browser import screen as _bs_screen, screen_lease as _bs_lease
+from browser.launcher import get_browser
 from browser import lightpanda, session_cloud, session_real_profile
 from browser.session_real_profile import real_profile_consented, real_profile_key, sandbox_fallback_note, served_choice
 from hermes_cli import browser_connect
@@ -111,7 +114,7 @@ def shares_bot_desktop_browser(session_info: dict[str, Any]) -> bool:
     over is typing into when a DISPLAY is published for this profile or the human holds its PRIVATE lease
     (headless or not, as before). A shared or host screen is only the browser's screen when the window is
     visible there (:func:`_visible_on_screen`); a headless one keeps running. Cloud / user-supplied CDP
-    sessions are another browser, never fenced."""
+    sessions are independent of the desktop lease but still subject to the browser lease."""
     if not (session_info.get("features") or {}).get("local"):
         return False
     from bots.desktop import lease as _bd_lease, runtime as _bd_runtime
@@ -125,10 +128,42 @@ def _private_human_holds(_bd_lease) -> bool:
     return _bd_lease.private_holds()
 
 
-def human_holds_shared_browser(session_info: dict[str, Any]) -> bool:
+def _session_cdp_url(session_info: dict[str, Any]) -> Optional[str]:
+    for source in (session_info.get('cdp_url'), getattr(session_info.get('supervisor'), 'cdp_url', None)):
+        if isinstance(source, str) and source:
+            return source
+    if (session_info.get('features') or {}).get('local') and session_info.get('launcher_key'):
+        return getattr(get_browser(session_info['launcher_key']), 'cdp_url', None)
+    return None
+
+
+def _session_is_watched_or_leased(session_info: Optional[dict[str, Any]], *, include_pending: bool = False) -> bool:
+    url = _session_cdp_url(session_info) if session_info is not None else None
+    if _bs_screen.has_active_viewer(cdp_url=url) or (include_pending and _bs_screen.has_pending_observer(cdp_url=url)):
+        return True
+    lease = _bs_lease.get()
+    if lease.holder != _bs_lease.HUMAN:
+        return False
+    return (session_info is None or not lease.target_id or bool((session_info.get('features') or {}).get('local'))
+            or lease.target_id in (session_info.get('owned_targets') or ()))
+
+
+def should_skip_per_turn_browser_cleanup(task_id: Optional[str] = None) -> bool:
+    if session_cloud.is_headed_mode():
+        return True
+    with _cleanup_lock:
+        info = _active_sessions.get(task_id or 'default') if task_id is not None else None
+    if info is None:
+        return _session_is_watched_or_leased(None, include_pending=True) or _bd_lease.human_holds()
+    return human_holds_shared_browser(info, include_pending=True)
+
+
+def human_holds_shared_browser(session_info: dict[str, Any], *, include_pending: bool = False) -> bool:
     """True while a human holds the screen the browser ``session_info`` shares with them; the janitor treats
     that as activity (reaping it mid-login kills the human's session, #110064). Never raises: when the lease cannot be read the session is kept, not reaped."""
     try:
+        if _session_is_watched_or_leased(session_info, include_pending=include_pending):
+            return True
         if not shares_bot_desktop_browser(session_info):
             return False
         try:
@@ -164,30 +199,41 @@ def _epoch_moved(admitted: tuple) -> bool:
 
 
 def run_fenced(session_info: dict[str, Any], fn: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-    """Run ``fn`` under the Bot Desktop lease fence when ``session_info`` is a LOCAL browser the fence covers.
+    """Always check Browser Screen and additionally check Bot Desktop for a shared local browser.
 
     While a human holds the screen every action AND read against it is refused (the page may show their
     credential); the fence brackets the whole run so a takeover mid-command, even one made through another
     profile on the same screen and already handed back, also voids the result. A provider that cannot answer
     refuses with its own reason.
     """
-    if not shares_bot_desktop_browser(session_info):
-        return fn()
     try:
-        admitted = desktop_runtime.agent_admission()
+        browser = _bs_lease.assert_agent_may_act()
+        admitted = desktop_runtime.agent_admission() if shares_bot_desktop_browser(session_info) else None
     except _bd_lease.HumanHasControl as e:
         return {"success": False, "error": str(e), "code": "human_has_control"}
     result = fn()
     try:
-        moved = _epoch_moved(admitted.epoch)
+        moved = admitted is not None and _epoch_moved(admitted.epoch)
     except _bd_lease.HumanHasControl as e:
         return {"success": False, "error": str(e), "code": "human_has_control"}
+    if control_moved(browser, _bs_lease.get()):
+        return {"success": False, "code": "human_has_control",
+                "error": "A human took control of the browser while this browser command ran; its result was "
+                         "discarded, but the action may have taken effect. Wait for them to hand back, then check "
+                         "the result. Do not repeat a potentially duplicate action while its outcome is unknown."}
     if moved:
         return {"success": False, "code": "human_has_control",
                 "error": "A human took over the bot's screen while this browser command ran; its result was "
                          "discarded, but the action may have taken effect. Tell the user what you need. Once they hand "
                          "back control, check the result. Do not repeat a potentially duplicate action while its outcome is unknown."}
     return result
+
+
+def run_fenced_raw(task_id: Optional[str], fn: Callable[[], str]) -> str:
+    """Untracked CDP endpoints still require the profile browser lease."""
+    import json
+    res = run_fenced(session_for_task(task_id) or {}, lambda: {'raw': fn()})
+    return res['raw'] if 'raw' in res else json.dumps(res, ensure_ascii=False)
 
 
 def ensure_screen_for_headed_chromium() -> None:
