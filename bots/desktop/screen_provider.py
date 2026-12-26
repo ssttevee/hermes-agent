@@ -37,6 +37,7 @@ from __future__ import annotations
 
 import abc
 import asyncio
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any, Mapping, Optional
 
@@ -55,7 +56,7 @@ class BotScreenProvider(ProviderBase):
 
     Every method is called with the served profile's ``HERMES_HOME`` bound, so an implementation may
     read that profile's config and state directly. Nothing here may raise for a profile it does not
-    serve: :meth:`serves` is the one place that decides, and it must not raise either (a raising
+    serve: :meth:`serves` decides default routing only, and it must not raise either (a raising
     ``serves`` is treated as ``False`` and logged, unless this provider already serves the profile).
 
     ``screen_id(profile_key)`` identifies the physical/logical screen, not the profile: ``None`` keeps
@@ -63,11 +64,23 @@ class BotScreenProvider(ProviderBase):
     ``"<provider name>:<id>"``. Profiles returning the same screen share one control lease.
     """
 
+    def watch_targets(self, profile_key: str) -> Mapping[
+        str, tuple[str, str, Callable[[], Awaitable[tuple[asyncio.StreamReader, asyncio.StreamWriter]]]]
+    ]:
+        """Optional additional displays: local id -> (label, revision, async RFB opener).
+
+        Return {} for every unauthorized profile, independently of serves() which
+        selects only the default. No I/O here. Change revision when rebinding a
+        target. The opener must pin that resource, use the same RFB contract as
+        open_rfb(), and detach on close without stopping the target. No lease.
+        """
+        return {}
+
     @abc.abstractmethod
     def serves(self, profile_key: str) -> bool:
         """Whether this provider serves Bot Screen for the profile at ``profile_key`` right now.
 
-        Called on every ``display.*`` request and before every bridge, for whichever profile is
+        Called on default screen requests and before the default bridge, for whichever profile is
         asking. Keep it cheap and local (a config read plus a file or socket probe): no network
         calls, no process spawns, and no raising.
         """
