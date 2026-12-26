@@ -16,8 +16,15 @@ Bodies are rebound onto server.py's globals (method_ctx.bind_module) and referen
 import logging
 import threading
 import weakref
+from typing import TYPE_CHECKING
 
 from .method_ctx import HandlerRegistry, bind_module
+
+if TYPE_CHECKING:
+    # HandlerRegistry binds these names to server globals at runtime.
+    def _err(rid, code: int, msg: str, data=None) -> dict: ...
+    def _ok(rid, result: dict) -> dict: ...
+    def current_transport() -> object: ...
 
 logger = logging.getLogger(__name__)
 _registry = HandlerRegistry()

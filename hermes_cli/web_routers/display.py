@@ -334,7 +334,7 @@ async def _pump(ws: WebSocket, reader, writer, profile_home: str, viewer_id: str
                 await asyncio.sleep(0.5)
                 try:
                     await check(watch)
-                except Exception:
+                except OSError:
                     await ws.close(code=_CLOSE_DESKTOP_GONE, reason='Watch target removed')
                     return
         await _watch_eviction(ws, evicted, _refresh_allowed)

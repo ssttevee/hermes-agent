@@ -323,7 +323,9 @@ function WatchScreen({ bot, target }: { bot: RosterRow; target: string }) {
   )
 }
 
-function DefaultScreen({ bot, busy, setBusy }: { bot: RosterRow; busy: boolean; setBusy: (value: boolean) => void }) {
+type DefaultScreenProps = { bot: RosterRow; busy: boolean; setBusy: (value: boolean) => void }
+
+function useDefaultScreen({ bot, setBusy }: DefaultScreenProps) {
   const t = useBots()
   const screen = useValue($screenState)
   const state = screenStateFor(screen, bot)
@@ -655,6 +657,18 @@ function DefaultScreen({ bot, busy, setBusy }: { bot: RosterRow; busy: boolean; 
     [bot, viewer?.id, setBusy]
   )
 
+  return {
+    state, status, lease, viewer, iHold, canvasHost, conn, error, evicted,
+    attach, start, decideImageSwitch, takeOver, handBack
+  }
+}
+
+function DefaultScreen(props: DefaultScreenProps) {
+  const t = useBots()
+  const { bot, busy } = props
+  const model = useDefaultScreen(props)
+  const { state, status, error, start, decideImageSwitch } = model
+
   if (state?.unavailable) {
     // A managed (Hermes Cloud) backend cannot be self-updated: its release is the platform's
     // choice, so say Screen has not reached it yet instead of an update instruction (#120852).
@@ -726,6 +740,12 @@ function DefaultScreen({ bot, busy, setBusy }: { bot: RosterRow; busy: boolean; 
     )
   }
 
+  return <LiveScreen busy={busy} model={model} />
+}
+
+function LiveScreen({ busy, model }: { busy: boolean; model: ReturnType<typeof useDefaultScreen> }) {
+  const t = useBots()
+  const { status, lease, viewer, iHold, canvasHost, conn, error, evicted, attach, takeOver, handBack } = model
   const humanOther = lease?.holder === 'human' && !iHold
 
   return (

@@ -3,8 +3,12 @@ import json
 import socket
 
 from bots.desktop import screen_registry, lease
-from tests.bots.desktop.test_bot_desktop_screen_provider import FakeScreen, _register, home, webapp
+from tests.bots.desktop import test_bot_desktop_screen_provider as fixtures
+from tests.bots.desktop.test_bot_desktop_screen_provider import FakeScreen, _register
 from tui_gateway import server
+
+home = fixtures.home
+webapp = fixtures.webapp
 
 
 def rpc(method, **args):

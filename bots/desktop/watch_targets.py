@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from agent.runtime_scope import bind_profile_scope
 from bots.desktop import screen_registry
 from hermes_constants import hermes_home_key
 
@@ -37,14 +38,13 @@ def inventory() -> dict[str, Target]:
                         and revision and callable(opener)):
                     result[f'{provider.name}/{local}'] = Target(label, (key, generation, revision), opener)
         except Exception:
-            logger.warning('Skipping invalid watch target inventory')
+            logger.exception('Skipping invalid watch target inventory')
     if generation != screen_registry.registry_generation(scope=key):
         return {}
     return result
 
 
 def _resolve(binding):
-    from agent.runtime_scope import bind_profile_scope
     target_id, version = binding
     with bind_profile_scope(Path(version[0]), hydrate_secrets=False):
         item = inventory().get(target_id)
