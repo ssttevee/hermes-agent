@@ -280,10 +280,12 @@ def test_install_sudo_card_ignores_a_client_supplied_session_id(monkeypatch):
     monkeypatch.setattr(runtime, "install_command", lambda: "sudo apt-get install -y x")
     monkeypatch.setattr(server, "_broadcast_global_event", lambda *a, **k: None)
     asked = threading.Event()
+    workers = []
     blocks = []
 
     def fake_block(event, sid, payload, timeout=300, transport=None):
         blocks.append((event, sid))
+        workers.append(threading.current_thread())
         asked.set()
         return ""
 
@@ -298,6 +300,9 @@ def test_install_sudo_card_ignores_a_client_supplied_session_id(monkeypatch):
     resp = _call(server, "display.install", {})
     assert resp["result"]["started"], resp
     assert asked.wait(5)
+    # The installer still publishes status after asking. Keep its test home and mocks alive.
+    workers[0].join(timeout=5)
+    assert not workers[0].is_alive()
     assert blocks == [("display.install.sudo", "")], blocks
 
 
