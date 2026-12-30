@@ -20,6 +20,7 @@ after the file locks are released. Readers take no lock: every admission checks 
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import logging
 import os
@@ -33,7 +34,10 @@ from agent.control_lease import (AGENT, HUMAN, _MISSING, UNREADABLE_VIEWER_ID, F
                                  warn_corrupt_lease, write_json_private)
 from hermes_constants import get_hermes_home, hermes_home_key
 
+from pm.filesystem import retry_held
+
 logger = logging.getLogger(__name__)
+_FILE_LOCKS = any(importlib.util.find_spec(name) is not None for name in ('fcntl', 'msvcrt'))
 
 HOST_SCREEN = "host"
 HUMAN_CONTROL_MESSAGE = (
@@ -194,6 +198,8 @@ def bind_screen(provider: str, screen: Optional[str], *, profile_key: Optional[s
     if not provider or not isinstance(provider, str) or (
             screen is not None and (not screen or not isinstance(screen, str))):
         raise ValueError("provider and screen must be non-empty strings (screen may be None)")
+    if screen is not None and not _FILE_LOCKS:
+        raise RuntimeError("this system's Python has no file locks, so Hermes processes cannot share one takeover on a shared screen")
     new = ScreenBinding(provider, screen)
     private = _path(profile_key)
     key = hermes_home_key(profile_key) if profile_key else hermes_home_key()
@@ -248,9 +254,9 @@ def unbind_screen(*, profile_key: Optional[str] = None) -> None:
             with _locked(shared):
                 if _read(shared).holder == HUMAN:
                     raise RuntimeError("hand control back first before leaving a shared screen")
-                _binding_path(profile_key).unlink(missing_ok=True)
+                retry_held(lambda: _binding_path(profile_key).unlink(missing_ok=True))
         else:
-            _binding_path(profile_key).unlink(missing_ok=True)
+            retry_held(lambda: _binding_path(profile_key).unlink(missing_ok=True))
     _listener_registry.notify(key, get(profile_key))
 
 

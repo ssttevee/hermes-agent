@@ -226,6 +226,35 @@ def _take_over_through_b(screens, screen):
 LOCAL = {"local": True}
 
 
+def test_tab_activation_yields_to_other_profile(screens, monkeypatch):
+    from browser import harness_launcher
+    from tools import browser_use_shot as shot
+
+    lease.bind_screen('vm', 'activation-test', profile_key=screens.a)
+    lease.bind_screen('vm', 'activation-test', profile_key=screens.b)
+    monkeypatch.setattr(harness_launcher, 'bootstrap', lambda *args: args[-1])
+    path = shot.harness_command(['python', '-m', 'browser_harness.run'], shot.ACTIVATE_BOT_DESKTOP)[-1]
+    sent = []
+    send = shot._yielding_cdp(sent.append, path)
+    lease.acquire('human', profile_key=screens.b)
+    try:
+        send('Target.activateTarget')
+        assert not sent
+    finally:
+        lease.release('human', profile_key=screens.b)
+    send('Target.activateTarget')
+    assert sent == ['Target.activateTarget']
+    from browser import screen_lease
+    screen_lease.acquire('browser-viewer')
+    try:
+        send('Target.activateTarget')
+    finally:
+        screen_lease.release('browser-viewer')
+    lease.bind_screen('vm', 'different-screen', profile_key=screens.a)
+    send('Target.activateTarget')
+    assert sent == ['Target.activateTarget']
+
+
 def test_browser_and_shared_desktop_epochs_both_fence(screens):
     from browser import screen_lease, session
 
