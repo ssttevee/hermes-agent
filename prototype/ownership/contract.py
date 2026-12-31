@@ -1,6 +1,26 @@
 """In-memory reference policy for #180128. Not a runtime permission boundary."""
 from dataclasses import dataclass, field
 from threading import Lock
+from time import monotonic_ns
+
+
+@dataclass(frozen=True)
+class Outcome:
+    status: str
+    value: object = None
+
+
+@dataclass(frozen=True)
+class Event:
+    sequence: int
+    at_ns: int
+    kind: str
+    surface: str
+    profile: str
+    generation: int
+    epoch: int
+    actor: int | None
+    step: str | None
 
 
 @dataclass(frozen=True, eq=False)
@@ -38,6 +58,21 @@ class Authority:
         self.lock = Lock()
         self.routes = {}
         self.resources = {}
+        self._events = []
+        self._actors = {}
+        self._steps = {}
+
+    @property
+    def events(self):
+        with self.lock:
+            return tuple(self._events)
+
+    def _record(self, kind, surface, *, holder=None, step=None):
+        profile, path = self.routes[surface]
+        r = self.resources[path]
+        actor = self._actors.setdefault(holder, len(self._actors) + 1) if holder else None
+        self._events.append(Event(len(self._events) + 1, monotonic_ns(), kind, surface,
+                                  profile, r.generation, r.epoch, actor, step))
 
     def bind(self, surface, profile, *path):
         # Trusted fixture setup; profiles are provenance, NOT physical identity.
@@ -73,6 +108,7 @@ class Authority:
             r = self.resources[self._path(surface)]
             r.advance()
             r.grant = Grant(surface, holder, r.generation, r.epoch, private)
+            self._record('take', surface, holder=holder)
             return r.grant
 
     def _release(self, grant, interrupted):
@@ -84,6 +120,7 @@ class Authority:
                 return False
             r.grant = None
             r.advance()
+            self._record(interrupted or 'done', grant.surface, holder=grant.holder)
             if interrupted:
                 r.paused = True
                 r.private_pause = grant.private
@@ -95,13 +132,14 @@ class Authority:
     def interrupt(self, grant, reason):
         if reason not in ('disconnect', 'timeout'):
             raise ValueError(reason)
-        return self._release(grant, True)
+        return self._release(grant, reason)
 
     def pause(self, surface):
         with self.lock:
             r = self.resources[self._path(surface)]
             r.paused = True
             r.advance()
+            self._record('pause', surface)
 
     def resume(self, surface):
         # Explicit trusted recovery only. Never clears another resource's hold.
@@ -109,6 +147,7 @@ class Authority:
             r = self.resources[self._path(surface)]
             r.paused = r.private_pause = False
             r.advance()
+            self._record('resume', surface)
 
     def replace(self, surface):
         with self.lock:
@@ -118,6 +157,7 @@ class Authority:
                     r.generation += 1
                     r.grant = None
                     r.advance()
+            self._record('replace', surface)
 
     def prepare(self, surface, observe=False):
         with self.lock:
@@ -127,16 +167,50 @@ class Authority:
             self.resources[self._path(surface)].pending.add(ticket)
             return ticket
 
+    def _consume(self, ticket):
+        if not isinstance(ticket, Ticket) or ticket.surface not in self.routes:
+            return False
+        pending = self.resources[self._path(ticket.surface)].pending
+        if ticket not in pending:
+            return False
+        pending.remove(ticket)
+        return ticket.revision == self._revision(ticket.surface) and self._allowed(ticket.surface, ticket.observe)
+
     def dispatch(self, ticket, sink):
         # The sink is a synchronous test recorder, never device or network I/O.
         with self.lock:
-            if not isinstance(ticket, Ticket) or ticket.surface not in self.routes:
-                return False
-            pending = self.resources[self._path(ticket.surface)].pending
-            if ticket not in pending:
-                return False
-            pending.remove(ticket)
-            if ticket.revision != self._revision(ticket.surface) or not self._allowed(ticket.surface, ticket.observe):
+            if not self._consume(ticket):
                 return False
             sink(ticket.surface)
             return True
+
+    def execute(self, step, ticket, send):
+        """One stable, trusted step ID per intent per run. Never retry after dispatch."""
+        if not isinstance(step, str) or not step.strip():
+            raise ValueError('missing step identity')
+        with self.lock:
+            valid = self._consume(ticket)
+            if step in self._steps:
+                return Outcome(self._steps[step])
+            if not valid:
+                return Outcome('rejected')
+            surface = ticket.surface
+            self._steps[step] = 'pending'
+            self._record('dispatch', surface, step=step)
+        # The recorded dispatch is the point of no return, not proof of delivery.
+        # Never hold the ownership lock across an external wait.
+        status, value = 'unknown', None
+        try:
+            value = send(surface)
+        except Exception:
+            # An adapter may have submitted the action before losing its reply.
+            pass
+        else:
+            status = 'confirmed'
+        finally:
+            with self.lock:
+                if ticket.revision != self._revision(surface):
+                    status, value = 'unknown', None
+                self._steps[step] = status
+                self._record(status, surface, step=step)
+        return Outcome(status, value)
