@@ -7,6 +7,10 @@ description: "How to serve a profile's Bot Screen from a plugin instead of the c
 
 # Bot Screen Provider Plugins
 
+:::caution[Not covered by the Python SDK yet]
+`hermes_sdk` does not cover `ctx.register_screen_provider` yet. The catalog deadline applies to plugins that use it too: starting January 31, 2027, plugin catalog CI rejects Python plugins that do not use the [Python SDK](./plugins/sdk-guide.md). If your plugin needs this API, [ask for a seam now](./plugins/sdk-guide.md#outside-the-current-sdk).
+:::
+
 A **Bot Screen provider** supplies the desktop behind a profile's [Bot Screen](../user-guide/features/bot-screen.md):
 the Screen pane, the `/api/display/ws` viewer, Take Over / Hand Back, and the agent's own pause. Core
 normally serves it as a headless Xfce desktop on a Linux gateway host (or inside the profile's terminal
@@ -99,6 +103,25 @@ There is no provider fallback for a profile it serves or owns. If `screen_id`, `
 unavailable status); core never shows or drives its own or another screen instead. A provider that
 raises from `serves()` without owning the profile is different: the registry logs and skips it.
 
+### One plugin for the driver and the screen
+
+A plugin can supply both the [`computer_use` driver](./plugins/index.md#computer-use-backend-plugins) and the
+screen. Declare `kind: standalone` in `plugin.yaml`: without it, a plugin that mentions the computer-use
+provider API is treated as driver-only, and `ctx.register_screen_provider` never runs. Then select the driver
+with `computer_use.backend` and list the plugin in `plugins.enabled`. Core loads it once for each role, and each
+load offers only its own registrar, so check before calling:
+
+```python
+def register(ctx):
+    if hasattr(ctx, "register_computer_use_provider"):
+        ctx.register_computer_use_provider(MyDriver())
+    if hasattr(ctx, "register_screen_provider"):
+        ctx.register_screen_provider(MyScreen())
+```
+
+The two loads are separate module objects. Keep state that both halves need outside the module's globals, for
+example in a socket or file under the profile's home.
+
 ### Profiles with a sandboxed terminal
 
 A provider supplies what people see and control, not the display that tools run on. When the profile's
@@ -114,9 +137,9 @@ not reach the sandbox's browser: the two are separate desktops.
 lowercase id) plus the methods below. Everything is optional to *support*, never optional to *declare*.
 
 - **`serves(profile_key) -> bool`** — the per-profile opt-in. Keep it cheap and local (a config read and
-  a file or socket probe): it runs on every status call. It must not raise; a provider whose `serves()`
-  raises is skipped with one logged warning, so a broken plugin cannot take down the profiles it does
-  not serve.
+  a file or socket probe): it runs on every status call. It must not raise. A provider whose `serves()`
+  raises is skipped with one logged warning for profiles it does not own, so a broken plugin cannot take
+  down the profiles it does not serve; for a profile it owns, the error is that profile's error.
 - **`status(profile_key) -> Mapping`** — at least `{"running": bool}`, plus any of `display`, `geometry`,
   `socket`, `blocker`, `pid`, `installed`, `missing`, `browser`, `install_command`,
   `memory_available_mb`, `memory_limit_mb`, `placement`, `image_switch`. Missing keys keep core's
@@ -172,6 +195,13 @@ puts a *viewer* on a browser the agent also drives over CDP gives you Take Over 
 over those commands. If you need the agent to stop there too, keep the browser on the profile's own
 display (core-launched, so fenced) instead of attaching it by override.
 
+If something outside Hermes also drives the screen, have it ask who is in control before it acts. Run
+`hermes computer-use screen status --json` for that profile and read `lease.holder`, which is `"human"` or
+`"agent"`. It covers private and shared screens, and an unreadable record reads as `"human"`. The exit code says
+whether the screen is running, not who holds it. Do not read `lease.json` yourself: which file decides depends
+on the screen. This is a check, not a fence, so a takeover that starts right after it does not interrupt an
+action already under way.
+
 Two more limits apply to a provider that serves a desktop core did not start:
 
 - **The lease belongs to the screen.** If a provider serves the same physical desktop to several profiles,
@@ -179,7 +209,8 @@ Two more limits apply to a provider that serves a desktop core did not start:
   on other screens keep working. A single shared lease serializes control across Hermes processes too.
 - **An abandoned takeover is not timed out.** A clean hand-back returns control, but a dropped connection
   keeps the human's lease in case they are mid-login. Core's idle stop never stops a provider screen or
-  releases its lease. On a provider's screen the agent stays paused until someone hands control back.
+  releases its lease. Core ends a takeover of its own screen when that screen is gone; it cannot tell that
+  about yours. On a provider's screen the agent stays paused until someone hands control back.
 
 ### Stop, upgrades, and recovery
 
