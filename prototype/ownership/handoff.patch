@@ -1,0 +1,29 @@
+diff --git a/browser/handoff.py b/browser/handoff.py
+index 5b6300dd4..d48620d4d 100644
+--- a/browser/handoff.py
++++ b/browser/handoff.py
+@@ -376,10 +376,18 @@ class HandoffRegistry:
+                         # Unrelated target held by another human: do not overwrite their lease.
+                     else:
+-                        acquired = sl.acquire(
+-                            handoff_id,
+-                            target_id=clean_target or None,
+-                            reason=(reason or "browser_handoff").strip()[:200],
+-                            idle_timeout_s=clamped_timeout,
+-                        )
++                        expected = None
++                        if prev_id is not None and prev is not None and prev.owns_screen_lease:
++                            expected = (prev_id, prev.screen_lease_epoch)
++                        try:
++                            acquired = sl.acquire(
++                                handoff_id,
++                                target_id=clean_target or None,
++                                reason=(reason or "browser_handoff").strip()[:200],
++                                idle_timeout_s=clamped_timeout,
++                                exclusive=True,
++                                replace_owner=expected,
++                            )
++                        except sl.HumanHasControl as exc:
++                            raise HandoffConflictError("Browser owner changed during handoff") from exc
+                         screen_lease_epoch = getattr(acquired, "epoch", None)
+                         owns_screen_lease = True

@@ -1,0 +1,92 @@
+diff --git a/browser/screen_lease.py b/browser/screen_lease.py
+index 58f86be5f..b83aa3c2c 100644
+--- a/browser/screen_lease.py
++++ b/browser/screen_lease.py
+@@ -57,4 +57,5 @@ class BrowserLease:
+     epoch: int = 0
+     last_holder_viewer_id: Optional[str] = None
++    exclusive: bool = False
+
+     def as_dict(self) -> dict[str, object]:
+@@ -67,4 +68,5 @@ def public_view(lease: BrowserLease) -> dict[str, object]:
+     data = lease.as_dict()
+     data.pop("last_holder_viewer_id", None)
++    data.pop("exclusive", None)
+     data["viewer_id"] = None
+     data["viewer_hash"] = viewer_hash(lease.viewer_id)
+@@ -99,4 +101,7 @@ def _validate_persisted(path: Path, data: object) -> BrowserLease:
+         return _bad()
+     holder = data.get("holder")
++    exclusive = data.get("exclusive", False)
++    if type(exclusive) is not bool or (exclusive and holder != HUMAN):
++        return _bad()
+     if holder not in (AGENT, HUMAN):
+         return _bad()
+@@ -150,4 +155,5 @@ def _validate_persisted(path: Path, data: object) -> BrowserLease:
+         epoch=int(epoch),
+         last_holder_viewer_id=last_holder_viewer_id or (viewer_id if holder == HUMAN else None),
++        exclusive=exclusive,
+     )
+
+@@ -312,10 +318,19 @@ def acquire(
+     reason: str = "",
+     idle_timeout_s: float = DEFAULT_IDLE_TIMEOUT_S,
++    exclusive: bool = False,
++    replace_owner: Optional[tuple[str, int]] = None,
+ ) -> BrowserLease:
+-    """Human ``viewer_id`` takes control of this profile's browser. Last writer wins."""
++    """Normal viewers may replace one another. An exclusive holder must be released
++    or atomically superseded by a trusted caller naming its exact owner and epoch.
++    """
+     now = time.time()
+
+     def _mutate(lease: BrowserLease) -> str:
+-        if lease.holder == HUMAN and lease.viewer_id == viewer_id:
++        if lease.holder == HUMAN and (exclusive or lease.exclusive):
++            if not (exclusive and lease.exclusive and replace_owner == (lease.viewer_id, lease.epoch)):
++                raise HumanHasControl("Browser already under human control")
++        elif replace_owner is not None:
++            raise HumanHasControl("Previous browser owner changed")
++        if not exclusive and lease.holder == HUMAN and lease.viewer_id == viewer_id:
+             lease.last_activity = now
+             if target_id is not None:
+@@ -323,4 +338,5 @@ def acquire(
+             return "refresh"
+         lease.holder = HUMAN
++        lease.exclusive = exclusive
+         lease.viewer_id = viewer_id
+         lease.last_holder_viewer_id = viewer_id
+@@ -362,4 +378,6 @@ def release(
+
+     def _mutate(lease: BrowserLease) -> str:
++        if lease.exclusive and (viewer_id != lease.viewer_id or epoch != lease.epoch):
++            return "none"
+         if epoch is not None and lease.epoch != epoch:
+             logger.info("browser lease: release of epoch %d ignored, lease moved since", epoch)
+@@ -374,4 +392,5 @@ def release(
+             return "none"
+         lease.holder = AGENT
++        lease.exclusive = False
+         lease.viewer_id = None
+         lease.target_id = None
+diff --git a/tui_gateway/methods_browser_screen.py b/tui_gateway/methods_browser_screen.py
+index d1f93df5c..3cb72c4c6 100644
+--- a/tui_gateway/methods_browser_screen.py
++++ b/tui_gateway/methods_browser_screen.py
+@@ -474,5 +474,8 @@ def _(rid, params: dict) -> dict:
+             return _err(rid, _BROWSER_SCREEN_ERR, "connection closed during control acquire", data={"code": "not_holder"})
+     _bs_screen.touch_profile_browser_activity(home_key)
+-    lease = _bs_lease.acquire(viewer_id, target_id=target_id, reason=reason)
++    try:
++        lease = _bs_lease.acquire(viewer_id, target_id=target_id, reason=reason)
++    except _bs_lease.HumanHasControl:
++        return _err(rid, _BROWSER_SCREEN_ERR, "Browser already under human control", data={"code": "human_has_control"})
+     # Re-check after acquire to prevent a dual-holder race across the two separate lease files.
+     if shares_desktop and _bot_desktop_human_holds(home_key):
+@@ -515,4 +518,6 @@ def _(rid, params: dict) -> dict:
+     home_key = hermes_home_key()
+     lease = _bs_lease.release(viewer_id, unless_human=viewer_id is None and not force)
++    if lease.exclusive:
++        return _err(rid, _BROWSER_SCREEN_ERR, "End the active handoff first", data={"code": "human_has_control"})
+     if viewer_id is None and lease.holder == _bs_lease.HUMAN:
+         return _err(
